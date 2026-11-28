@@ -1,0 +1,18 @@
+# Both tables in one file: this folder is the diag module and its one skill.
+
+[bmod]
+code = "diag"
+version = "0.1.0"
+update_source = ""
+required_skills = [
+  { skill = "bmad", version = "6.13.0-next", source = "github:bmad-code-org/BMAD-METHOD/skills/core-tools" },
+  { skill = "bmad-customize", version = "6.13.0-next", source = "github:bmad-code-org/BMAD-METHOD/skills/core-tools" },
+]
+recommended_skills = [
+  { skill = "bmad-architecture", version = "6.13.0-next", source = "github:bmad-code-org/BMAD-METHOD/skills/method" },
+]
+pre_install_message = ""
+post_install_message = "Howard (diag-agent-cartographer) is ready. Configure allowed UML diagram types in _bmad/custom/diag-agent-cartographer.toml, and consider installing a PlantUML browser extension (e.g., PlantUML Viewer) to render inline diagrams from source on GitHub."
+
+# Empty on purpose: the record is in this file, so the module's one skill is this folder.
+[skill]
