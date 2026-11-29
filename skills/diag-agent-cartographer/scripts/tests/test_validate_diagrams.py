@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import subprocess
 import sys
@@ -7,6 +8,18 @@ from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = SKILL_ROOT / "scripts" / "validate_diagrams.py"
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("validate_diagrams", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+validate_diagrams = load_module()
 
 
 class ValidateDiagramsTests(unittest.TestCase):
@@ -79,6 +92,50 @@ class ValidateDiagramsTests(unittest.TestCase):
         kinds = {e["kind"] for e in data["errors"]}
         self.assertIn("disallowed_type", kinds)
         self.assertIn("broken_child", kinds)
+
+    def test_infer_er_block_with_arrow(self) -> None:
+        body = (
+            "@startuml orders-er\n"
+            "entity Order {\n"
+            "  * id : uuid\n"
+            "}\n"
+            "entity LineItem {\n"
+            "  * id : uuid\n"
+            "}\n"
+            "Order --> LineItem\n"
+            "@enduml\n"
+        )
+        self.assertEqual(validate_diagrams.infer_diagram_type(body), "er")
+
+    def test_infer_er_crows_foot(self) -> None:
+        body_one_to_many = (
+            "@startuml catalog-er\n"
+            "entity Customer\n"
+            "entity Invoice\n"
+            "Customer ||--o{ Invoice\n"
+            "@enduml\n"
+        )
+        body_many_to_one = (
+            "@startuml catalog-er-rev\n"
+            "entity Invoice\n"
+            "entity Customer\n"
+            "Invoice }o--|| Customer\n"
+            "Invoice --> Customer\n"
+            "@enduml\n"
+        )
+        self.assertEqual(validate_diagrams.infer_diagram_type(body_one_to_many), "er")
+        self.assertEqual(validate_diagrams.infer_diagram_type(body_many_to_one), "er")
+
+    def test_infer_sequence_with_entity_participant(self) -> None:
+        body = (
+            "@startuml entity-seq\n"
+            "entity Foo\n"
+            "entity Bar\n"
+            "Foo -> Bar: notify\n"
+            "Bar --> Foo: ack\n"
+            "@enduml\n"
+        )
+        self.assertEqual(validate_diagrams.infer_diagram_type(body), "sequence")
 
 
 if __name__ == "__main__":

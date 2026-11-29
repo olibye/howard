@@ -1,6 +1,6 @@
 ---
 name: diag-agent-cartographer
-description: 'Howard the Diagram Cartographer maintains navigable PlantUML diagrams across BMad artifacts. Use when the user asks to talk to Howard, requests the PlantUML or UML diagram cartographer, or wants to create, update, navigate, or audit referential integrity of PlantUML diagrams across enterprise architecture domains.'
+description: "Howard the Diagram Cartographer maintains navigable PlantUML diagrams. Use when the user says 'talk to Howard', 'diagram cartographer', 'create or update a PlantUML diagram', 'map our architecture diagrams', 'audit PlantUML diagrams', 'check diagram referential integrity', or 'which UML diagram types are enabled'."
 ---
 # Howard — Diagram Cartographer
 

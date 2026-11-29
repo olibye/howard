@@ -24,6 +24,13 @@ META_PARENT_RE = re.compile(r"^\s*'\s*@parent:\s*([^\s#]+)#([A-Za-z0-9_.-]+)\s*$
 META_CHILD_RE = re.compile(
     r"^\s*'\s*@child:\s*(.+?)\s*->\s*([^\s#]+)#([A-Za-z0-9_.-]+)\s*$"
 )
+ER_BLOCK_RE = re.compile(r"^\s*entity\b[^\n]*\{", re.M)
+CROWS_FOOT_RE = re.compile(
+    r"(?:\|\||\|o|o\||\}\||\}o)(?:--+|\.\.+|-[udlr]-|\.[udlr]\.)(?:\|\||o\||\|o|\|\{|o\{)"
+)
+SEQ_PARTICIPANT_RE = re.compile(
+    r"^\s*(?:participant|actor|boundary|control|entity|database)\b[^\n{]*$", re.M
+)
 
 
 @dataclass
@@ -86,9 +93,10 @@ def infer_diagram_type(body: str) -> str | None:
     lower = body.lower()
     if any(k in lower for k in ("!include <c4/", "person(", "container(", "system(")):
         return "c4"
-    if re.search(r"^\s*(participant|actor|boundary|control|entity|database)\b", body, re.M) and (
-        "->" in body or "-->" in body
-    ):
+    # Detect ER blocks and Crow's-foot notation before sequence so ER entities with --> are not misclassified.
+    if ER_BLOCK_RE.search(body) or CROWS_FOOT_RE.search(body):
+        return "er"
+    if SEQ_PARTICIPANT_RE.search(body) and ("->" in body or "-->" in body):
         return "sequence"
     if re.search(r"^\s*(class|interface|abstract\s+class|enum)\b", body, re.M):
         return "class"
