@@ -1,0 +1,1 @@
+Draw a quick Mermaid flowchart in chat showing how OAuth2 PKCE works.

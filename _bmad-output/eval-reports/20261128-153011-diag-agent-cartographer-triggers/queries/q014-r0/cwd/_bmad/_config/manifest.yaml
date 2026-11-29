@@ -1,0 +1,22 @@
+installation:
+  version: 6.12.4
+  installDate: 2026-11-28T15:34:07.181Z
+  lastUpdated: 2026-11-28T15:34:07.181Z
+  installShims: false
+modules:
+  - name: core
+    version: 6.12.4
+    installDate: 2026-11-28T15:34:07.052Z
+    lastUpdated: 2026-11-28T15:34:07.180Z
+    source: built-in
+    npmPackage: null
+    repoUrl: null
+  - name: bmm
+    version: 6.12.4
+    installDate: 2026-11-28T15:34:07.147Z
+    lastUpdated: 2026-11-28T15:34:07.181Z
+    source: built-in
+    npmPackage: null
+    repoUrl: null
+ides:
+  - antigravity-cli

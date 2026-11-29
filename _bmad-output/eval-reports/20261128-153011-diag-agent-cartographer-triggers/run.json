@@ -1,0 +1,18 @@
+{
+  "run_id": "20261128-153011-diag-agent-cartographer-triggers",
+  "skill_name": "diag-agent-cartographer",
+  "description": "Howard the Diagram Cartographer maintains navigable PlantUML diagrams across BMad artifacts. Use when the user asks to talk to Howard, requests the PlantUML or UML diagram cartographer, or wants to create, update, navigate, or audit referential integrity of PlantUML diagrams across enterprise architecture domains.",
+  "harness": "customization workflow.harness",
+  "command": [
+    "agy",
+    "-p",
+    "{prompt}",
+    "--output-format",
+    "stream-json",
+    "--dangerously-skip-permissions"
+  ],
+  "started_at": "2026-11-28T15:30:11Z",
+  "query_count": 16,
+  "runs_per_query": 1,
+  "threshold": 0.5
+}

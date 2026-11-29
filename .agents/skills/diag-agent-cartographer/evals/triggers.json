@@ -1,0 +1,66 @@
+[
+  {
+    "query": "Talk to Howard",
+    "should_trigger": true
+  },
+  {
+    "query": "Hey Howard, can you add a PlantUML sequence diagram to our architecture doc and link it back to the context diagram?",
+    "should_trigger": true
+  },
+  {
+    "query": "Ask the diagram cartographer to audit all PlantUML blocks in _bmad-output for broken parent/child links.",
+    "should_trigger": true
+  },
+  {
+    "query": "We're splitting our payment domain into sub-components; can you update the PlantUML component map so architects can drill down from high-level to low-level?",
+    "should_trigger": true
+  },
+  {
+    "query": "Which UML diagram types are currently enabled or excluded in our PlantUML setup, and how do I view them on GitHub?",
+    "should_trigger": true
+  },
+  {
+    "query": "Can you check the referential integrity across our enterprise architecture UML diagrams in the BMad artifacts?",
+    "should_trigger": true
+  },
+  {
+    "query": "I need the UML diagram architect to convert this rough service flow into a valid PlantUML activity diagram linked from the parent system map.",
+    "should_trigger": true
+  },
+  {
+    "query": "Please navigate our architecture diagrams from the top-level domain map down to the deployment diagram and tell me what's missing.",
+    "should_trigger": true
+  },
+  {
+    "query": "Can you talk to Winston about the overall system architecture and database choice for our new service?",
+    "should_trigger": false
+  },
+  {
+    "query": "Draw a quick Mermaid flowchart in chat showing how OAuth2 PKCE works.",
+    "should_trigger": false
+  },
+  {
+    "query": "Run a code review on the Python validation script I just edited.",
+    "should_trigger": false
+  },
+  {
+    "query": "Generate a PNG image of a UML class diagram using Graphviz dot and save it to docs/.",
+    "should_trigger": false
+  },
+  {
+    "query": "Create a PRD for our new billing platform using the product manager agent.",
+    "should_trigger": false
+  },
+  {
+    "query": "Write a unit test for the UserRepository class in src/repositories/user.py.",
+    "should_trigger": false
+  },
+  {
+    "query": "Set up BMad in this repository and check for module updates.",
+    "should_trigger": false
+  },
+  {
+    "query": "Review the UX design specifications in DESIGN.md with Sally.",
+    "should_trigger": false
+  }
+]

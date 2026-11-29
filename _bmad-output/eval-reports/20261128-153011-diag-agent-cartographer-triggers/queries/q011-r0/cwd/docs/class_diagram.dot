@@ -1,0 +1,116 @@
+digraph UMLClassDiagram {
+    graph [
+        label="Order Management System — UML Class Diagram\n "
+        labelloc=t
+        fontsize=16
+        fontname="Helvetica-Bold"
+        rankdir=TB
+        splines=polyline
+        nodesep=0.9
+        ranksep=1.0
+        dpi=150
+        pad=0.5
+        bgcolor="white"
+    ];
+
+    node [
+        shape=plain
+        fontname="Helvetica"
+        fontsize=10
+    ];
+
+    edge [
+        fontname="Helvetica"
+        fontsize=9
+        color="#334155"
+        fontcolor="#475569"
+        labeldistance=1.8
+        labelangle=25
+    ];
+
+    // Abstract Base Class
+    User [label=<
+        <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#FFFFFF" COLOR="#334155">
+            <TR><TD BGCOLOR="#DBEAFE" ALIGN="CENTER"><I>&laquo;abstract&raquo;</I><BR/><B>User</B></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT"># id: UUID<BR/># name: String<BR/># email: String</TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">+ authenticate(password: String): bool<BR/>+ getProfile(): String</TD></TR>
+        </TABLE>
+    >];
+
+    // Subclasses
+    Admin [label=<
+        <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#FFFFFF" COLOR="#334155">
+            <TR><TD BGCOLOR="#EFF6FF" ALIGN="CENTER"><B>Admin</B></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">- role: String<BR/>- permissions: Set&lt;String&gt;</TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">+ manageCatalog(product: Product): void<BR/>+ cancelOrder(orderId: UUID): void</TD></TR>
+        </TABLE>
+    >];
+
+    Customer [label=<
+        <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#FFFFFF" COLOR="#334155">
+            <TR><TD BGCOLOR="#EFF6FF" ALIGN="CENTER"><B>Customer</B></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">- shippingAddress: String<BR/>- loyaltyPoints: int</TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">+ placeOrder(order: Order): void<BR/>+ getOrderHistory(): List&lt;Order&gt;</TD></TR>
+        </TABLE>
+    >];
+
+    // Core Domain Classes
+    Order [label=<
+        <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#FFFFFF" COLOR="#334155">
+            <TR><TD BGCOLOR="#FEF3C7" ALIGN="CENTER"><B>Order</B></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">- orderId: UUID<BR/>- createdAt: DateTime<BR/>- status: OrderStatus</TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">+ addItem(product: Product, qty: int): void<BR/>+ calculateTotal(): Decimal<BR/>+ checkout(processor: PaymentProcessor): bool</TD></TR>
+        </TABLE>
+    >];
+
+    OrderItem [label=<
+        <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#FFFFFF" COLOR="#334155">
+            <TR><TD BGCOLOR="#FEF3C7" ALIGN="CENTER"><B>OrderItem</B></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">- quantity: int<BR/>- unitPrice: Decimal</TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">+ getSubtotal(): Decimal</TD></TR>
+        </TABLE>
+    >];
+
+    Product [label=<
+        <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#FFFFFF" COLOR="#334155">
+            <TR><TD BGCOLOR="#DCFCE7" ALIGN="CENTER"><B>Product</B></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">- sku: String<BR/>- title: String<BR/>- price: Decimal<BR/>- stockQuantity: int</TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">+ isAvailable(qty: int): bool<BR/>+ adjustStock(delta: int): void</TD></TR>
+        </TABLE>
+    >];
+
+    // Payment Interface & Implementation
+    PaymentProcessor [label=<
+        <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#F8FAFC" COLOR="#475569">
+            <TR><TD BGCOLOR="#E2E8F0" ALIGN="CENTER"><I>&laquo;interface&raquo;</I><BR/><B>PaymentProcessor</B></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">+ processPayment(amount: Decimal): bool<BR/>+ refund(transactionId: String): bool</TD></TR>
+        </TABLE>
+    >];
+
+    CreditCardPayment [label=<
+        <TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="6" BGCOLOR="#FFFFFF" COLOR="#334155">
+            <TR><TD BGCOLOR="#F1F5F9" ALIGN="CENTER"><B>CreditCardPayment</B></TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">- cardLast4: String<BR/>- provider: String</TD></TR>
+            <TR><TD ALIGN="LEFT" BALIGN="LEFT">+ processPayment(amount: Decimal): bool<BR/>+ refund(transactionId: String): bool</TD></TR>
+        </TABLE>
+    >];
+
+    // Inheritance (Generalization): Subclasses point up to User
+    User -> Admin [dir=back, arrowtail=empty, style=solid];
+    User -> Customer [dir=back, arrowtail=empty, style=solid];
+
+    // Association: Customer places Orders
+    Customer -> Order [arrowhead=vee, label="  places", taillabel="1", headlabel="0..*"];
+
+    // Composition: Order contains OrderItems (filled diamond on Order side)
+    Order -> OrderItem [dir=both, arrowtail=diamond, arrowhead=none, label="  contains", taillabel="1", headlabel="1..*"];
+
+    // Association: OrderItem references Product
+    OrderItem -> Product [arrowhead=vee, label="  references", taillabel="0..*", headlabel="1"];
+
+    // Dependency: Order uses PaymentProcessor
+    Order -> PaymentProcessor [arrowhead=vee, style=dashed, label="  uses"];
+
+    // Realization (Interface implementation): CreditCardPayment points up to PaymentProcessor
+    PaymentProcessor -> CreditCardPayment [dir=back, arrowtail=empty, style=dashed];
+}

@@ -1,0 +1,1 @@
+Hey Howard, can you add a PlantUML sequence diagram to our architecture doc and link it back to the context diagram?

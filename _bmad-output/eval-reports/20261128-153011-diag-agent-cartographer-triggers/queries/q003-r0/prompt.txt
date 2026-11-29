@@ -1,0 +1,1 @@
+We're splitting our payment domain into sub-components; can you update the PlantUML component map so architects can drill down from high-level to low-level?

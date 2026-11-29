@@ -1,0 +1,9 @@
+{
+  "status": "timeout",
+  "elapsed_s": 180.018,
+  "return_code": -1,
+  "loaded": null,
+  "total_tokens": 0,
+  "tokens_reported": false,
+  "captured_at": "2026-11-28T15:34:19Z"
+}

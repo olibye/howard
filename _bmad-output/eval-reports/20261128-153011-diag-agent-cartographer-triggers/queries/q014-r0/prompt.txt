@@ -1,0 +1,1 @@
+Set up BMad in this repository and check for module updates.

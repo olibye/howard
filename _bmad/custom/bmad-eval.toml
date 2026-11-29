@@ -1,0 +1,12 @@
+[workflow.harness]
+command = ["agy", "-p", "{prompt}", "--output-format", "stream-json", "--dangerously-skip-permissions"]
+skill_dir = ".agents/skills"
+env = { USER = "" }
+home_files = [
+  ".gemini/oauth_creds.json",
+  ".gemini/google_accounts.json",
+  ".gemini/google_account_id",
+  ".gemini/installation_id",
+  ".gemini/settings.json",
+  "Library/Keychains",
+]

@@ -1,0 +1,1 @@
+Ask the diagram cartographer to audit all PlantUML blocks in _bmad-output for broken parent/child links.

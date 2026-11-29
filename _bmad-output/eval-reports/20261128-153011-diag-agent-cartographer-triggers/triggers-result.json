@@ -1,0 +1,161 @@
+{
+  "run_id": "20261128-153011-diag-agent-cartographer-triggers",
+  "completed_at": "2026-11-28T15:34:19Z",
+  "skill_name": "diag-agent-cartographer",
+  "description": "Howard the Diagram Cartographer maintains navigable PlantUML diagrams across BMad artifacts. Use when the user asks to talk to Howard, requests the PlantUML or UML diagram cartographer, or wants to create, update, navigate, or audit referential integrity of PlantUML diagrams across enterprise architecture domains.",
+  "harness": "customization workflow.harness",
+  "results": [
+    {
+      "query": "Talk to Howard",
+      "should_trigger": true,
+      "trigger_rate": 1.0,
+      "triggers": 1,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Hey Howard, can you add a PlantUML sequence diagram to our architecture doc and link it back to the context diagram?",
+      "should_trigger": true,
+      "trigger_rate": 1.0,
+      "triggers": 1,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Ask the diagram cartographer to audit all PlantUML blocks in _bmad-output for broken parent/child links.",
+      "should_trigger": true,
+      "trigger_rate": 1.0,
+      "triggers": 1,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "We're splitting our payment domain into sub-components; can you update the PlantUML component map so architects can drill down from high-level to low-level?",
+      "should_trigger": true,
+      "trigger_rate": 1.0,
+      "triggers": 1,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Which UML diagram types are currently enabled or excluded in our PlantUML setup, and how do I view them on GitHub?",
+      "should_trigger": true,
+      "trigger_rate": 1.0,
+      "triggers": 1,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Can you check the referential integrity across our enterprise architecture UML diagrams in the BMad artifacts?",
+      "should_trigger": true,
+      "trigger_rate": 1.0,
+      "triggers": 1,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "I need the UML diagram architect to convert this rough service flow into a valid PlantUML activity diagram linked from the parent system map.",
+      "should_trigger": true,
+      "trigger_rate": 1.0,
+      "triggers": 1,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Please navigate our architecture diagrams from the top-level domain map down to the deployment diagram and tell me what's missing.",
+      "should_trigger": true,
+      "trigger_rate": 1.0,
+      "triggers": 1,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Can you talk to Winston about the overall system architecture and database choice for our new service?",
+      "should_trigger": false,
+      "trigger_rate": 0.0,
+      "triggers": 0,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Draw a quick Mermaid flowchart in chat showing how OAuth2 PKCE works.",
+      "should_trigger": false,
+      "trigger_rate": 0.0,
+      "triggers": 0,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Run a code review on the Python validation script I just edited.",
+      "should_trigger": false,
+      "trigger_rate": 0.0,
+      "triggers": 0,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Generate a PNG image of a UML class diagram using Graphviz dot and save it to docs/.",
+      "should_trigger": false,
+      "trigger_rate": 0.0,
+      "triggers": 0,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Create a PRD for our new billing platform using the product manager agent.",
+      "should_trigger": false,
+      "trigger_rate": 0.0,
+      "triggers": 0,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Write a unit test for the UserRepository class in src/repositories/user.py.",
+      "should_trigger": false,
+      "trigger_rate": 0.0,
+      "triggers": 0,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    },
+    {
+      "query": "Set up BMad in this repository and check for module updates.",
+      "should_trigger": false,
+      "trigger_rate": 0.0,
+      "triggers": 0,
+      "runs": 0,
+      "errors": [
+        "timeout: TIMEOUT after 180s"
+      ],
+      "pass": null
+    },
+    {
+      "query": "Review the UX design specifications in DESIGN.md with Sally.",
+      "should_trigger": false,
+      "trigger_rate": 0.0,
+      "triggers": 0,
+      "runs": 1,
+      "errors": [],
+      "pass": true
+    }
+  ],
+  "summary": {
+    "total": 16,
+    "passed": 15,
+    "failed": 0,
+    "unmeasured": 1
+  }
+}

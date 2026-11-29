@@ -1,0 +1,1 @@
+Generate a PNG image of a UML class diagram using Graphviz dot and save it to docs/.
