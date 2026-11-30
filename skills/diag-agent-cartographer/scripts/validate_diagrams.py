@@ -13,11 +13,13 @@ import re
 import shutil
 import subprocess
 import tomllib
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
-STARTUML_RE = re.compile(r"@startuml(?:\s+([A-Za-z0-9_.-]+))?")
-ENDUML_RE = re.compile(r"@enduml\b")
+STARTUML_RE = re.compile(r"^\s*@startuml(?:\s+([A-Za-z0-9_.-]+))?\s*$")
+ENDUML_RE = re.compile(r"^\s*@enduml\s*$")
 META_ID_RE = re.compile(r"^\s*'\s*@id:\s*([A-Za-z0-9_.-]+)\s*$")
 META_TYPE_RE = re.compile(r"^\s*'\s*@type:\s*([A-Za-z0-9_.-]+)\s*$")
 META_PARENT_RE = re.compile(r"^\s*'\s*@parent:\s*([^\s#]+)#([A-Za-z0-9_.-]+)\s*$")
@@ -30,6 +32,27 @@ CROWS_FOOT_RE = re.compile(
 )
 SEQ_PARTICIPANT_RE = re.compile(
     r"^\s*(?:participant|actor|boundary|control|entity|database)\b[^\n{]*$", re.M
+)
+HYPERLINK_RE = re.compile(r"\[\[([^\[\]\r\n]*)\]\]")
+HYPERLINK_INNER_RE = re.compile(r"^([^\s{}\[\]]+)(?:\s*\{([^}]*)\}\s*(.*)|\s+(.*))?$")
+WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+SCHEME_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
+LINE_ANCHOR_RE = re.compile(r"^L([1-9]\d*)(?:[-–]L?([1-9]\d*))?(?:C[1-9]\d*)?$")
+FENCE_OPEN_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
+FENCE_CLOSE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})\s*$")
+INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1")
+HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+\s*)?$")
+HTML_ID_RE = re.compile(r"""\b(?:id|name)\s*=\s*["']([^"']+)["']""", re.I)
+EXTERNAL_HTTP_RE = re.compile(r"(?i:https?://(?![A-Za-z0-9+.-]*\.vscode-cdn\.net\b)\S+)")
+RAW_HOST_LEAK_RE = re.compile(
+    r"(?:"
+    r"(?<![\w.-])(?i:file://)\S*"
+    r"|(?<![\w.-])(?i:file:)/(?:Users|home)/\S*"
+    r"|(?<![\w/.-])/(?:Users|home)/\S+"
+    r"|(?<![\w/.-:])[A-Za-z]:[\\/]\S*"
+    r"|(?<![\w/.-])~[\\/]\S+"
+    r"|(?<![\w.-])(?i:[A-Za-z0-9+.-]*\.vscode-cdn\.net\S*|vscode-(?:webview-)?resource:\S+)"
+    r")"
 )
 
 
@@ -117,6 +140,59 @@ def infer_diagram_type(body: str) -> str | None:
     return None
 
 
+def extract_diagrams_from_file(md_file: Path, rel_file: str) -> list[Diagram]:
+    """Extract all line-anchored @startuml...@enduml blocks from one file."""
+    diagrams: list[Diagram] = []
+    lines = md_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    i = 0
+    while i < len(lines):
+        start_m = STARTUML_RE.match(lines[i])
+        if not start_m:
+            i += 1
+            continue
+
+        start_line = i + 1
+        header_id = start_m.group(1)
+        block_lines = [lines[i]]
+        closed = False
+        i += 1
+        while i < len(lines):
+            block_lines.append(lines[i])
+            if ENDUML_RE.match(lines[i]):
+                closed = True
+                break
+            i += 1
+
+        source = "\n".join(block_lines)
+        meta_id = None
+        parents: list[tuple[str, str]] = []
+        children: list[tuple[str, str, str]] = []
+        body_lines = block_lines[1:-1] if closed else block_lines[1:]
+        for bl in body_lines:
+            if m := META_ID_RE.match(bl):
+                meta_id = m.group(1)
+            elif m := META_PARENT_RE.match(bl):
+                parents.append((m.group(1), m.group(2)))
+            elif m := META_CHILD_RE.match(bl):
+                children.append((m.group(1).strip(), m.group(2), m.group(3)))
+
+        diagram_id = meta_id or header_id or f"line-{start_line}"
+        diagrams.append(
+            Diagram(
+                file=md_file,
+                rel_file=rel_file,
+                diagram_id=diagram_id,
+                line=start_line,
+                diagram_type=infer_diagram_type(source),
+                parents=parents,
+                children=children,
+                source=source,
+            )
+        )
+        i += 1
+    return diagrams
+
+
 def extract_diagrams(root: Path) -> list[Diagram]:
     """Extract all @startuml...@enduml blocks from markdown files under root."""
     diagrams: list[Diagram] = []
@@ -125,51 +201,344 @@ def extract_diagrams(root: Path) -> list[Diagram]:
 
     for md_file in sorted(root.rglob("*.md")):
         rel_file = md_file.relative_to(root).as_posix()
-        lines = md_file.read_text(encoding="utf-8", errors="replace").splitlines()
-        i = 0
-        while i < len(lines):
-            start_m = STARTUML_RE.search(lines[i])
-            if not start_m:
-                i += 1
+        diagrams.extend(extract_diagrams_from_file(md_file, rel_file))
+    return diagrams
+
+
+def _strip_markdown_outside_code(text: str) -> str:
+    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    return re.sub(r"<[^>]+>", "", text)
+
+
+def slugify_heading(raw_heading: str) -> tuple[str, str]:
+    """Return (exact_vscode_slug, collapsed_hyphen_slug) for a Markdown heading."""
+    parts: list[str] = []
+    last = 0
+    for m in INLINE_CODE_RE.finditer(raw_heading):
+        parts.append(_strip_markdown_outside_code(raw_heading[last : m.start()]))
+        parts.append(m.group(2))
+        last = m.end()
+    parts.append(_strip_markdown_outside_code(raw_heading[last:]))
+    cleaned = "".join(parts).strip().lower()
+    hyphenated = re.sub(r"\s+", "-", cleaned)
+    exact = "".join(
+        ch
+        for ch in hyphenated
+        if ch in ("-", "_") or ch.isalnum() or unicodedata.category(ch).startswith("M")
+    ).strip("-")
+    collapsed = re.sub(r"-+", "-", exact)
+    return exact, collapsed
+
+
+@dataclass
+class TargetFileInfo:
+    line_count: int
+    diagram_ids: set[str]
+    heading_slugs: set[str]
+    html_ids: set[str]
+
+
+def inspect_target_file(path: Path, cache: dict[Path, TargetFileInfo]) -> TargetFileInfo:
+    resolved = path.resolve()
+    if resolved in cache:
+        return cache[resolved]
+
+    text = resolved.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    diagram_ids: set[str] = set()
+    for diag in extract_diagrams_from_file(resolved, resolved.name):
+        diagram_ids.add(diag.diagram_id)
+        first_line_m = STARTUML_RE.match(diag.source.splitlines()[0]) if diag.source else None
+        if first_line_m and first_line_m.group(1):
+            diagram_ids.add(first_line_m.group(1))
+
+    heading_slugs: set[str] = set()
+    html_ids: set[str] = set()
+    exact_counts: dict[str, int] = {}
+    collapsed_counts: dict[str, int] = {}
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+
+    for line in lines:
+        if in_fence:
+            close_m = FENCE_CLOSE_RE.match(line)
+            if close_m and close_m.group(1)[0] == fence_char and len(close_m.group(1)) >= fence_len:
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+            continue
+
+        open_m = FENCE_OPEN_RE.match(line)
+        if open_m:
+            marker, info_rest = open_m.group(1), open_m.group(2)
+            if not (marker[0] == "`" and "`" in info_rest):
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
                 continue
 
-            start_line = i + 1
-            header_id = start_m.group(1)
-            block_lines = [lines[i]]
-            i += 1
-            while i < len(lines):
-                block_lines.append(lines[i])
-                if ENDUML_RE.search(lines[i]):
-                    break
-                i += 1
+        if hm := HEADING_RE.match(line):
+            exact, collapsed = slugify_heading(hm.group(2))
+            if exact:
+                cnt = exact_counts.get(exact, 0)
+                exact_counts[exact] = cnt + 1
+                heading_slugs.add(exact if cnt == 0 else f"{exact}-{cnt}")
+            if collapsed:
+                ccnt = collapsed_counts.get(collapsed, 0)
+                collapsed_counts[collapsed] = ccnt + 1
+                heading_slugs.add(collapsed if ccnt == 0 else f"{collapsed}-{ccnt}")
 
-            source = "\n".join(block_lines)
-            meta_id = None
-            parents: list[tuple[str, str]] = []
-            children: list[tuple[str, str, str]] = []
-            for bl in block_lines[1:-1]:
-                if m := META_ID_RE.match(bl):
-                    meta_id = m.group(1)
-                elif m := META_PARENT_RE.match(bl):
-                    parents.append((m.group(1), m.group(2)))
-                elif m := META_CHILD_RE.match(bl):
-                    children.append((m.group(1).strip(), m.group(2), m.group(3)))
+        for id_m in HTML_ID_RE.finditer(line):
+            html_ids.add(id_m.group(1))
 
-            diagram_id = meta_id or header_id or f"line-{start_line}"
-            diagrams.append(
-                Diagram(
-                    file=md_file,
-                    rel_file=rel_file,
-                    diagram_id=diagram_id,
-                    line=start_line,
-                    diagram_type=infer_diagram_type(source),
-                    parents=parents,
-                    children=children,
-                    source=source,
+    info = TargetFileInfo(
+        line_count=len(lines),
+        diagram_ids=diagram_ids,
+        heading_slugs=heading_slugs,
+        html_ids=html_ids,
+    )
+    cache[resolved] = info
+    return info
+
+
+def is_host_path_leak(target: str) -> bool:
+    """Return True if target leaks a host filesystem path, file URI, or webview CDN URL."""
+    trimmed = target.strip()
+    if not trimmed:
+        return False
+    if WIN_DRIVE_RE.match(trimmed):
+        return True
+
+    scheme_m = SCHEME_RE.match(trimmed)
+    if scheme_m:
+        scheme = scheme_m.group(1).lower()
+        if scheme in ("file", "vscode-resource", "vscode-webview-resource"):
+            return True
+        if scheme in ("http", "https"):
+            host = (urlsplit(trimmed).hostname or "").lower()
+            return host == "vscode-cdn.net" or host.endswith(".vscode-cdn.net")
+        return False
+
+    return trimmed.startswith(("~/", "~\\", "/", "\\\\"))
+
+
+def _scan_text_for_host_leaks(diagram: Diagram, text: str, line_no: int) -> list[dict]:
+    cleaned = EXTERNAL_HTTP_RE.sub(" ", text)
+    found: list[dict] = []
+    for leak_m in RAW_HOST_LEAK_RE.finditer(cleaned):
+        leaked = leak_m.group(0).rstrip("\"',;)}]")
+        found.append(
+            {
+                "kind": "host_path_leak",
+                "file": diagram.rel_file,
+                "line": line_no,
+                "diagram_id": diagram.diagram_id,
+                "target": leaked,
+                "message": f"Non-portable host path '{leaked}' found in diagram",
+            }
+        )
+    return found
+
+
+def validate_hyperlink_target(
+    diagram: Diagram,
+    raw_target: str,
+    line_no: int,
+    cache: dict[Path, TargetFileInfo],
+) -> dict | None:
+    """Validate one [[...]] target, returning an error dict or None."""
+    if is_host_path_leak(raw_target) or is_host_path_leak(unquote(raw_target)):
+        return {
+            "kind": "host_path_leak",
+            "file": diagram.rel_file,
+            "line": line_no,
+            "diagram_id": diagram.diagram_id,
+            "target": raw_target,
+            "message": f"Hyperlink '{raw_target}' leaks a non-portable host or webview path",
+        }
+
+    scheme_m = SCHEME_RE.match(raw_target)
+    if scheme_m:
+        scheme = scheme_m.group(1).lower()
+        if scheme in ("http", "https"):
+            host = urlsplit(raw_target).hostname
+            if host:
+                return None
+        elif scheme == "mailto" and len(raw_target) > 7:
+            return None
+        return {
+            "kind": "broken_hyperlink",
+            "file": diagram.rel_file,
+            "line": line_no,
+            "diagram_id": diagram.diagram_id,
+            "target": raw_target,
+            "message": f"Unsupported or malformed hyperlink URI '{raw_target}'",
+        }
+
+    raw_path, sep, raw_frag = raw_target.partition("#")
+    decoded_path = unquote(raw_path)
+    decoded_frag = unquote(raw_frag)
+
+    if decoded_path and is_host_path_leak(decoded_path):
+        return {
+            "kind": "host_path_leak",
+            "file": diagram.rel_file,
+            "line": line_no,
+            "diagram_id": diagram.diagram_id,
+            "target": raw_target,
+            "message": f"Hyperlink '{raw_target}' leaks a non-portable host or webview path",
+        }
+
+    if not decoded_path:
+        if not sep or not raw_frag:
+            return {
+                "kind": "broken_hyperlink",
+                "file": diagram.rel_file,
+                "line": line_no,
+                "diagram_id": diagram.diagram_id,
+                "target": raw_target,
+                "message": f"Empty fragment hyperlink '{raw_target}'",
+            }
+        target_file = diagram.file.resolve()
+    else:
+        target_file = (diagram.file.parent / decoded_path).resolve()
+        if not target_file.exists():
+            return {
+                "kind": "broken_hyperlink",
+                "file": diagram.rel_file,
+                "line": line_no,
+                "diagram_id": diagram.diagram_id,
+                "target": raw_target,
+                "message": f"Hyperlink target file '{decoded_path}' not found",
+            }
+        if not raw_frag and target_file.is_dir():
+            return None
+        if not target_file.is_file():
+            return {
+                "kind": "broken_hyperlink",
+                "file": diagram.rel_file,
+                "line": line_no,
+                "diagram_id": diagram.diagram_id,
+                "target": raw_target,
+                "message": f"Hyperlink target '{decoded_path}' is not a regular file",
+            }
+
+    if not raw_frag:
+        if sep:
+            return {
+                "kind": "broken_hyperlink",
+                "file": diagram.rel_file,
+                "line": line_no,
+                "diagram_id": diagram.diagram_id,
+                "target": raw_target,
+                "message": f"Empty fragment hyperlink '{raw_target}'",
+            }
+        return None
+
+    info = inspect_target_file(target_file, cache)
+    if (
+        decoded_frag in info.diagram_ids
+        or raw_frag in info.diagram_ids
+        or decoded_frag.lower() in info.heading_slugs
+        or decoded_frag in info.html_ids
+        or raw_frag in info.html_ids
+    ):
+        return None
+
+    if line_m := LINE_ANCHOR_RE.match(raw_frag):
+        start_ln = int(line_m.group(1))
+        end_ln = int(line_m.group(2)) if line_m.group(2) else start_ln
+        if start_ln < 1 or end_ln < start_ln or end_ln > info.line_count:
+            return {
+                "kind": "broken_hyperlink",
+                "file": diagram.rel_file,
+                "line": line_no,
+                "diagram_id": diagram.diagram_id,
+                "target": raw_target,
+                "message": f"Hyperlink line anchor '#{raw_frag}' out of range (1..{info.line_count})",
+            }
+        return None
+
+    return {
+        "kind": "broken_hyperlink",
+        "file": diagram.rel_file,
+        "line": line_no,
+        "diagram_id": diagram.diagram_id,
+        "target": raw_target,
+        "message": f"Hyperlink anchor '#{raw_frag}' not found in '{decoded_path or diagram.file.name}'",
+    }
+
+
+def check_diagram_links_and_paths(diagram: Diagram, cache: dict[Path, TargetFileInfo]) -> list[dict]:
+    """Check [[...]] hyperlinks and any raw host-path leaks inside a diagram block."""
+    errors: list[dict] = []
+    for offset, raw_line in enumerate(diagram.source.splitlines()):
+        line_no = diagram.line + offset
+        spans_to_blank: list[tuple[int, int]] = []
+
+        for m in HYPERLINK_RE.finditer(raw_line):
+            spans_to_blank.append(m.span())
+            inner = m.group(1).strip()
+            if not inner:
+                errors.append(
+                    {
+                        "kind": "broken_hyperlink",
+                        "file": diagram.rel_file,
+                        "line": line_no,
+                        "diagram_id": diagram.diagram_id,
+                        "target": "",
+                        "message": "Empty [[]] hyperlink in diagram",
+                    }
                 )
+                continue
+
+            parsed = HYPERLINK_INNER_RE.match(inner)
+            if not parsed:
+                errors.append(
+                    {
+                        "kind": "broken_hyperlink",
+                        "file": diagram.rel_file,
+                        "line": line_no,
+                        "diagram_id": diagram.diagram_id,
+                        "target": inner,
+                        "message": f"Malformed [[{inner}]] hyperlink in diagram",
+                    }
+                )
+                continue
+
+            target = parsed.group(1)
+            tooltip = parsed.group(2)
+            label = parsed.group(3) if parsed.group(3) is not None else parsed.group(4)
+            if err := validate_hyperlink_target(diagram, target, line_no, cache):
+                errors.append(err)
+            for extra in (tooltip, label):
+                if extra:
+                    errors.extend(_scan_text_for_host_leaks(diagram, extra, line_no))
+
+        parent_m = META_PARENT_RE.match(raw_line)
+        child_m = META_CHILD_RE.match(raw_line) if not parent_m else None
+        directive_path = parent_m.group(1) if parent_m else (child_m.group(2) if child_m else None)
+        if directive_path and (is_host_path_leak(directive_path) or is_host_path_leak(unquote(directive_path))):
+            errors.append(
+                {
+                    "kind": "host_path_leak",
+                    "file": diagram.rel_file,
+                    "line": line_no,
+                    "diagram_id": diagram.diagram_id,
+                    "target": directive_path,
+                    "message": f"Non-portable host path '{directive_path}' in diagram directive",
+                }
             )
-            i += 1
-    return diagrams
+            continue
+
+        remainder = raw_line
+        for start, end in reversed(spans_to_blank):
+            remainder = remainder[:start] + (" " * (end - start)) + remainder[end:]
+        errors.extend(_scan_text_for_host_leaks(diagram, remainder, line_no))
+
+    return errors
 
 
 def resolve_ref(base_file: Path, root: Path, ref_path: str) -> str:
@@ -215,6 +584,7 @@ def main() -> int:
 
     errors: list[dict] = []
     index: dict[tuple[str, str], Diagram] = {}
+    target_cache: dict[Path, TargetFileInfo] = {}
 
     for d in diagrams:
         key = (d.rel_file, d.diagram_id)
@@ -246,6 +616,8 @@ def main() -> int:
                 }
             )
 
+        errors.extend(check_diagram_links_and_paths(d, target_cache))
+
         if syntax_err := check_plantuml_syntax(d):
             errors.append(
                 {
@@ -260,6 +632,8 @@ def main() -> int:
     # Referential integrity checks
     for d in diagrams:
         for raw_path, target_id in d.parents:
+            if is_host_path_leak(raw_path) or is_host_path_leak(unquote(raw_path)):
+                continue
             target_rel = resolve_ref(d.file, root, raw_path)
             target = index.get((target_rel, target_id))
             if not target:
@@ -290,6 +664,8 @@ def main() -> int:
                     )
 
         for elem, raw_path, target_id in d.children:
+            if is_host_path_leak(raw_path) or is_host_path_leak(unquote(raw_path)):
+                continue
             target_rel = resolve_ref(d.file, root, raw_path)
             target = index.get((target_rel, target_id))
             if not target:

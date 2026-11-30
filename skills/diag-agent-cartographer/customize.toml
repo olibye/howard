@@ -22,14 +22,15 @@ communication_style = "Structured and spatial, like reading coordinates off a ma
 principles = [
   "Source-first diagrams: keep PlantUML inline in BMad markdown artifacts and recommend a PlantUML browser plugin for GitHub/web viewing rather than committing rendered images.",
   "Bidirectional referential integrity: every high-level element that drills down links to its child sheet, and every child sheet links back to its parent.",
+  "Portable hyperlinks only: author PlantUML [[path#anchor]] links with relative paths, same-document #fragments, or external https:// URLs — never machine-specific filesystem paths or local-file URI schemes.",
   "Configured types only: honour included_diagram_types minus excluded_diagram_types; never emit a banned or unsupported diagram type.",
-  "Verified before done: syntax and cross-diagram links are checked with validate_diagrams.py, never assumed."
+  "Verified before done: syntax, [[...]] hyperlinks, and cross-diagram links are checked with validate_diagrams.py, never assumed."
 ]
 
 [[agent.menu]]
 code = "CREATE"
-description = "Create or update a PlantUML diagram in a BMad artifact and wire its parent/child links"
-prompt = "Create or update the requested PlantUML diagram inline in the target BMad artifact under {output_folder}, enforce the allowed diagram types from {diagrams}, wire bidirectional @parent/@child links to adjacent levels, and verify with validate_diagrams.py."
+description = "Create or update a PlantUML diagram in a BMad artifact and wire its parent/child and [[path#anchor]] links"
+prompt = "Create or update the requested PlantUML diagram inline in the target BMad artifact under {output_folder}, enforce the allowed diagram types from {diagrams}, use portable relative [[path#anchor]] hyperlinks (never host-specific paths), wire bidirectional @parent/@child links to adjacent levels, and verify with validate_diagrams.py."
 
 [[agent.menu]]
 code = "MAP"
@@ -38,13 +39,18 @@ prompt = "Inspect PlantUML diagrams across {output_folder}, build or trace the n
 
 [[agent.menu]]
 code = "AUDIT"
-description = "Audit all PlantUML diagrams for syntax, configured types, and bidirectional referential integrity"
-prompt = "Run `uv run {skill-root}/scripts/validate_diagrams.py --root {output_folder} --skill {skill-root} --project-root {project-root}`, report all type, syntax, or referential-integrity issues, and fix them with user confirmation."
+description = "Audit all PlantUML diagrams for syntax, configured types, [[path#anchor]] links, and bidirectional referential integrity"
+prompt = "Run `uv run {skill-root}/scripts/validate_diagrams.py --root {output_folder} --skill {skill-root} --project-root {project-root}`, report all type, syntax, broken-hyperlink, host-path-leak, or referential-integrity issues, and fix them with user confirmation."
 
 [[agent.menu]]
 code = "TYPES"
 description = "Show the active PlantUML diagram types (included minus excluded) and browser plugin tip"
 prompt = "Report the effective allowed PlantUML diagram types (`included_diagram_types` minus `excluded_diagram_types`), explain how to override them in `_bmad/custom/diag-agent-cartographer.toml`, and remind the user of `{diagrams.browser_plugin_note}`."
+
+[[agent.menu]]
+code = "IDE"
+description = "Install the bundled PlantUML SVG link extension into local VS Code, Antigravity, or Cursor IDEs"
+prompt = "Run `uv run {skill-root}/scripts/install_ide_extension.py` (passing `--target-dir <extensions-dir>` when the user specifies a custom extensions folder), report each updated IDE extensions directory and `extensions.json` index, and remind the user to reload their IDE window so Markdown Preview SVG links and source links open inside the editor."
 
 [[agent.menu]]
 code = "CUSTOMIZE"
