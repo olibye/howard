@@ -16,6 +16,10 @@ const HEADING_RE = /^\s{0,3}(#{1,6})\s+(.+?)(?:\s+#+\s*)?$/;
 const LINE_ANCHOR_RE = /^L([1-9]\d*)(?:[-–]L?([1-9]\d*))?(?:C[1-9]\d*)?$/;
 const BRACKET_LINK_RE = /\[\[([^\[\]\r\n]+?)\]\]/g;
 const BRACKET_INNER_RE = /^([^\s{}\[\]]+)(?:\s*\{([^}]*)\}\s*(.*)|\s+(.*))?$/;
+const PLANTUML_LANGS = new Set(['plantuml', 'puml', 'uml']);
+const DEFAULT_PLANTUML_COMMAND = 'plantuml';
+const PLANTUML_CACHE_MAX = 128;
+const PLANTUML_TIMEOUT_MS = 15000;
 
 function safeDecode(value) {
   if (!value) {
@@ -643,10 +647,334 @@ function createOpenTargetHandler(vscode) {
   };
 }
 
-function activate(context, injectedVscode) {
+function escapeHtml(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function hashContent(text) {
+  const input = String(text || '');
+  try {
+    const crypto = require('crypto');
+    if (crypto && typeof crypto.createHash === 'function') {
+      return crypto.createHash('sha256').update(input, 'utf8').digest('hex');
+    }
+  } catch (_) {
+    // Fall back to deterministic pure-JS hash when crypto is unavailable (e.g. jsc).
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}-${input.length}`;
+}
+
+function isPlantUmlFence(token) {
+  if (!token || token.type !== 'fence') {
+    return false;
+  }
+  const info = typeof token.info === 'string' ? token.info.trim() : '';
+  if (!info) {
+    return false;
+  }
+  const lang = info.split(/\s+/)[0].toLowerCase();
+  return PLANTUML_LANGS.has(lang);
+}
+
+function normalizePlantUmlSource(rawSource) {
+  const text = String(rawSource || '').trim();
+  if (!text) {
+    return '';
+  }
+  if (/^@start[a-z]+/i.test(text)) {
+    return `${text}\n`;
+  }
+  return `@startuml\n${text}\n@enduml\n`;
+}
+
+function getPlantUmlCommand(vscode) {
+  try {
+    if (vscode && vscode.workspace && typeof vscode.workspace.getConfiguration === 'function') {
+      const cfg = vscode.workspace.getConfiguration('bmadDiag');
+      const configured = cfg && typeof cfg.get === 'function' ? cfg.get('plantumlCommand') : null;
+      if (typeof configured === 'string' && configured.trim()) {
+        return configured.trim();
+      }
+    }
+  } catch (_) {
+    // Fall back to default command.
+  }
+  return DEFAULT_PLANTUML_COMMAND;
+}
+
+function sanitizePlantUmlSvg(rawSvg) {
+  if (!rawSvg || typeof rawSvg !== 'string') {
+    return '';
+  }
+  const svgStart = rawSvg.search(/<svg\b/i);
+  let svg = svgStart >= 0 ? rawSvg.slice(svgStart) : rawSvg;
+  const svgEndRe = /<\/svg\s*>/gi;
+  let lastSvgEnd = null;
+  let endMatch;
+  while ((endMatch = svgEndRe.exec(svg)) !== null) {
+    lastSvgEnd = endMatch;
+  }
+  if (lastSvgEnd) {
+    svg = svg.slice(0, lastSvgEnd.index + lastSvgEnd[0].length);
+  }
+
+  return svg.replace(/<a\b([^>]*)>/gi, (fullMatch, attrs) => {
+    const hrefMatch = /\b(?:xlink:)?href\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+    if (!hrefMatch) {
+      return fullMatch;
+    }
+    const rawHref = hrefMatch[1] !== undefined ? hrefMatch[1] : hrefMatch[2];
+    if (!isInterceptableTarget(rawHref)) {
+      return fullMatch;
+    }
+    const cleanedAttrs = attrs
+      .replace(/\s+\btarget\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/\s+\bxlink:show\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+    return `<a${cleanedAttrs}>`;
+  });
+}
+
+function defaultRenderPlantUml(source, command, timeoutMs, callback) {
+  let spawn;
+  try {
+    spawn = require('child_process').spawn;
+  } catch (err) {
+    callback(err);
+    return;
+  }
+
+  let child;
+  try {
+    child = spawn(command, ['-tsvg', '-pipe', '-charset', 'UTF-8'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+  } catch (err) {
+    callback(err);
+    return;
+  }
+
+  let stdout = '';
+  let stderr = '';
+  let settled = false;
+  let timer = null;
+
+  function finish(err, result) {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    callback(err, result);
+  }
+
+  const effectiveTimeout = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : PLANTUML_TIMEOUT_MS;
+  if (typeof setTimeout === 'function') {
+    timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch (_) {
+        // Ignore kill errors if process already exited.
+      }
+      finish(new Error(`PlantUML render timed out after ${effectiveTimeout}ms`));
+    }, effectiveTimeout);
+    if (timer && typeof timer.unref === 'function') {
+      timer.unref();
+    }
+  }
+
+  if (child.stdout) {
+    if (typeof child.stdout.setEncoding === 'function') {
+      child.stdout.setEncoding('utf8');
+    }
+    child.stdout.on('data', (chunk) => {
+      stdout += String(chunk);
+    });
+  }
+
+  if (child.stderr) {
+    if (typeof child.stderr.setEncoding === 'function') {
+      child.stderr.setEncoding('utf8');
+    }
+    child.stderr.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+  }
+
+  child.on('error', (err) => {
+    finish(err);
+  });
+
+  child.on('close', (code) => {
+    if (code !== 0) {
+      const detail = (stderr || stdout || '').trim();
+      const msg = detail ? `PlantUML exited with code ${code}: ${detail}` : `PlantUML exited with code ${code}`;
+      finish(new Error(msg));
+      return;
+    }
+    if (!/<svg\b/i.test(stdout)) {
+      const detail = (stderr || stdout || '').trim();
+      finish(new Error(detail || 'PlantUML returned empty or non-SVG output'));
+      return;
+    }
+    finish(null, stdout);
+  });
+
+  if (child.stdin) {
+    child.stdin.on('error', () => {
+      // Ignore EPIPE when child exits early.
+    });
+    child.stdin.end(String(source || ''), 'utf8');
+  }
+}
+
+function triggerPreviewRefresh(vscode) {
+  try {
+    if (vscode && vscode.commands && typeof vscode.commands.executeCommand === 'function') {
+      const result = vscode.commands.executeCommand('markdown.preview.refresh');
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {});
+      }
+    }
+  } catch (_) {
+    // Ignore refresh errors when preview is closed or command unavailable.
+  }
+}
+
+function createPlantUmlRenderer(vscode, options) {
+  const opts = options || {};
+  const renderFn = typeof opts.renderPlantUml === 'function' ? opts.renderPlantUml : defaultRenderPlantUml;
+  const maxCacheSize = typeof opts.maxCacheSize === 'number' && opts.maxCacheSize > 0 ? opts.maxCacheSize : PLANTUML_CACHE_MAX;
+  const timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : PLANTUML_TIMEOUT_MS;
+
+  const cache = new Map();
+  const inFlight = new Map();
+
+  function setCache(key, entry) {
+    if (cache.has(key)) {
+      cache.delete(key);
+    } else if (cache.size >= maxCacheSize) {
+      const oldestKey = cache.keys().next().value;
+      cache.delete(oldestKey);
+    }
+    cache.set(key, entry);
+  }
+
+  function renderBlock(rawSource) {
+    const source = normalizePlantUmlSource(rawSource);
+    if (!source) {
+      return '';
+    }
+    const command = getPlantUmlCommand(vscode);
+    const key = hashContent(`${command}\0${source}`);
+
+    if (cache.has(key)) {
+      const hit = cache.get(key);
+      cache.delete(key);
+      cache.set(key, hit);
+      return hit.html;
+    }
+
+    if (!inFlight.has(key)) {
+      inFlight.set(key, true);
+      renderFn(source, command, timeoutMs, (err, svgText) => {
+        inFlight.delete(key);
+        if (err) {
+          const msg = err && err.message ? err.message : String(err);
+          setCache(key, {
+            status: 'error',
+            html: `<pre class="bmad-plantuml-error">PlantUML render failed (${escapeHtml(command)}): ${escapeHtml(msg)}</pre>`,
+          });
+        } else {
+          const sanitized = sanitizePlantUmlSvg(svgText);
+          if (!sanitized || !/<svg\b/i.test(sanitized)) {
+            setCache(key, {
+              status: 'error',
+              html: `<pre class="bmad-plantuml-error">PlantUML render failed (${escapeHtml(command)}): Empty or invalid SVG output</pre>`,
+            });
+          } else {
+            setCache(key, {
+              status: 'ok',
+              html: `<div class="bmad-plantuml-diagram">${sanitized}</div>`,
+            });
+          }
+        }
+        triggerPreviewRefresh(vscode);
+      });
+    }
+
+    if (cache.has(key)) {
+      return cache.get(key).html;
+    }
+    return `<div class="bmad-plantuml-loading" data-bmad-plantuml-hash="${escapeHtml(key)}">Rendering PlantUML diagram...</div>`;
+  }
+
+  function extendMarkdownIt(md) {
+    if (!md || !md.renderer || !md.renderer.rules) {
+      return md;
+    }
+
+    if (md.core && md.core.ruler && typeof md.core.ruler.push === 'function') {
+      md.core.ruler.push('bmad_plantuml_fence', (state) => {
+        const tokens = state && Array.isArray(state.tokens) ? state.tokens : [];
+        for (let i = 0; i < tokens.length; i++) {
+          if (isPlantUmlFence(tokens[i])) {
+            tokens[i].type = 'bmad_plantuml';
+          }
+        }
+      });
+    }
+
+    const renderPlantUmlToken = (tokens, idx) => renderBlock(tokens[idx] && tokens[idx].content);
+    md.renderer.rules.bmad_plantuml = renderPlantUmlToken;
+    md.renderer.rules.plantuml = renderPlantUmlToken;
+
+    const priorFence =
+      md.renderer.rules.fence ||
+      function (tokens, idx, mdOptions, env, self) {
+        return self && typeof self.renderToken === 'function' ? self.renderToken(tokens, idx, mdOptions) : '';
+      };
+
+    md.renderer.rules.fence = function (tokens, idx, mdOptions, env, self) {
+      const token = tokens[idx];
+      if (isPlantUmlFence(token)) {
+        return renderBlock(token.content);
+      }
+      return priorFence(tokens, idx, mdOptions, env, self);
+    };
+
+    return md;
+  }
+
+  return {
+    cache,
+    inFlight,
+    renderBlock,
+    extendMarkdownIt,
+  };
+}
+
+function activate(context, injectedVscode, options) {
   const vscode = injectedVscode || require('vscode');
   const provider = createDocumentLinkProvider(vscode);
   const openTargetHandler = createOpenTargetHandler(vscode);
+  const plantUmlRenderer = createPlantUmlRenderer(vscode, options);
 
   const cmdDisposable = vscode.commands.registerCommand('bmadDiag.openTarget', openTargetHandler);
   const linkDisposable = vscode.languages.registerDocumentLinkProvider(
@@ -661,6 +989,7 @@ function activate(context, injectedVscode) {
   return {
     provider,
     openTarget: openTargetHandler,
+    extendMarkdownIt: plantUmlRenderer.extendMarkdownIt,
   };
 }
 
@@ -679,4 +1008,11 @@ module.exports = {
   resolveLinkTarget,
   createDocumentLinkProvider,
   createOpenTargetHandler,
+  hashContent,
+  isPlantUmlFence,
+  normalizePlantUmlSource,
+  getPlantUmlCommand,
+  sanitizePlantUmlSvg,
+  defaultRenderPlantUml,
+  createPlantUmlRenderer,
 };

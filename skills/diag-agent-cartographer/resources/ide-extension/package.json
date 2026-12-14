@@ -3,7 +3,7 @@
   "publisher": "bmad",
   "displayName": "BMad PlantUML Diagram Links",
   "description": "Keep PlantUML SVG hyperlinks inside the IDE editor instead of opening an external browser, and resolve diagram links in Markdown and PlantUML source.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "engines": {
     "vscode": "^1.75.0"
   },
@@ -19,8 +19,19 @@
         "title": "BMad Diagrams: Open Diagram Link Target"
       }
     ],
+    "markdown.markdownItPlugins": true,
     "markdown.previewScripts": [
       "./preview-svg-links.js"
-    ]
+    ],
+    "configuration": {
+      "title": "BMad PlantUML Diagrams",
+      "properties": {
+        "bmadDiag.plantumlCommand": {
+          "type": "string",
+          "default": "plantuml",
+          "description": "CLI executable used to render fenced PlantUML blocks to inline SVG in built-in Markdown Preview."
+        }
+      }
+    }
   }
 }

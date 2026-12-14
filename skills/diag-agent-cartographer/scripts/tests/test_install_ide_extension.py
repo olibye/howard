@@ -378,6 +378,7 @@ PREVIEW_HARNESS_JS = r"""
             }
             openedLinks.push({
               href: node.getAttribute('href'),
+              dataHref: node.getAttribute('data-href'),
               isTrusted: event.isTrusted,
               proxyAttr: node.getAttribute('data-bmad-svg-proxy'),
             });
@@ -472,6 +473,7 @@ PREVIEW_HARNESS_JS = r"""
     assert(evt._propagationStopped, 'SVG click propagation stopped');
     assertEq(env.openedLinks.length, 1, 'Proxy openLink fired once');
     assertEq(env.openedLinks[0].href, '../../../src/foo.dart#L10', 'Relative href preserved');
+    assertEq(env.openedLinks[0].dataHref, '../../../src/foo.dart#L10', 'Proxy anchor carries data-href');
     assertEq(env.openedLinks[0].isTrusted, false, 'Synthetic proxy MouseEvent must be untrusted');
     assertEq(env.openedLinks[0].proxyAttr, 'true', 'Proxy anchor carries data-bmad-svg-proxy="true"');
     assertEq(env.doc.querySelectorAll('[data-bmad-svg-proxy="true"]').length, 0, 'Proxy removed after click');
@@ -862,6 +864,8 @@ EXTENSION_PORTABLE_HARNESS_TEMPLATE = r"""
     var registeredCommands = new Map();
     var linkProviders = [];
     var shownDocuments = [];
+    var refreshCalls = 0;
+    var configValues = {};
 
     return {
       Position: Position,
@@ -875,6 +879,10 @@ EXTENSION_PORTABLE_HARNESS_TEMPLATE = r"""
           return { dispose: function () {} };
         },
         executeCommand: function (id) {
+          if (id === 'markdown.preview.refresh') {
+            refreshCalls += 1;
+            return Promise.resolve();
+          }
           var args = Array.prototype.slice.call(arguments, 1);
           var fn = registeredCommands.get(id);
           assert(fn, 'Command not registered: ' + id);
@@ -889,6 +897,17 @@ EXTENSION_PORTABLE_HARNESS_TEMPLATE = r"""
       },
       workspace: {
         workspaceFolders: [{ uri: Uri.file(WS_DIR) }],
+        getConfiguration: function (section) {
+          return {
+            get: function (key, defaultValue) {
+              var fullKey = section ? section + '.' + key : key;
+              if (Object.prototype.hasOwnProperty.call(configValues, fullKey)) {
+                return configValues[fullKey];
+              }
+              return defaultValue;
+            },
+          };
+        },
         openTextDocument: async function (uri) {
           var text = runtimeFs.readFileSync(uri.fsPath, 'utf8');
           var lines = text.split(/\r?\n/);
@@ -920,6 +939,10 @@ EXTENSION_PORTABLE_HARNESS_TEMPLATE = r"""
         registeredCommands: registeredCommands,
         linkProviders: linkProviders,
         shownDocuments: shownDocuments,
+        configValues: configValues,
+        getRefreshCalls: function () {
+          return refreshCalls;
+        },
       },
     };
   }
@@ -1048,6 +1071,198 @@ EXTENSION_PORTABLE_HARNESS_TEMPLATE = r"""
     var cdnSource = ext.extractSourceBase('https://file+.vscode-resource.vscode-cdn.net' + overviewFile);
     assert(cdnSource && cdnSource.filePath === overviewFile, 'CDN source URI extracted');
 
+    // 5. PlantUML SVG link sanitization (workspace links stripped, external links untouched, nested <svg> preserved)
+    var rawSvg =
+      '<?xml version="1.0" encoding="UTF-8" standalone="no"?>' +
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' +
+      '<a href="../../../foo.yaml" target="_top" xlink:show="new"><text>Local</text></a>' +
+      '<svg width="16" height="16"><text>NestedSprite</text></svg>' +
+      '<a xlink:href="detail.md#api-seq" target="_blank" xlink:show="new"><text>XLinkLocal</text></a>' +
+      '<a href="https://example.com" target="_top" xlink:show="new"><text>External</text></a>' +
+      '<a href="mailto:test@example.com" target="_top" xlink:show="new"><text>Mail</text></a>' +
+      '</svg><!-- trailing -->';
+    var sanitizedSvg = ext.sanitizePlantUmlSvg(rawSvg);
+    assert(sanitizedSvg.indexOf('<?xml') < 0, 'XML prologue stripped from inline SVG');
+    assert(sanitizedSvg.indexOf('<!-- trailing -->') < 0, 'Trailing content after outer </svg> stripped');
+    assert(sanitizedSvg.indexOf('<svg width="16" height="16"><text>NestedSprite</text></svg>') >= 0, 'Nested <svg> preserved without premature truncation');
+    assert(sanitizedSvg.indexOf('<a href="../../../foo.yaml"><text>Local</text></a>') >= 0, 'Workspace href target/xlink:show stripped');
+    assert(sanitizedSvg.indexOf('<a xlink:href="detail.md#api-seq"><text>XLinkLocal</text></a>') >= 0, 'Workspace xlink:href target/xlink:show stripped');
+    assert(sanitizedSvg.indexOf('<a href="https://example.com" target="_top" xlink:show="new">') >= 0, 'External https link untouched');
+    assert(sanitizedSvg.indexOf('<a href="mailto:test@example.com" target="_top" xlink:show="new">') >= 0, 'External mailto link untouched');
+
+    // Helper: minimal markdown-it mock supporting core.ruler and renderer.rules
+    function createMockMd() {
+      var coreRules = [];
+      var md = {
+        core: {
+          ruler: {
+            push: function (name, fn) {
+              coreRules.push({ name: name, fn: fn });
+            },
+          },
+        },
+        renderer: {
+          rules: {
+            fence: function (tokens, idx) {
+              return '<pre><code>' + tokens[idx].info + ':' + tokens[idx].content + '</code></pre>';
+            },
+          },
+        },
+        renderTokens: function (tokens) {
+          var state = { tokens: tokens };
+          for (var i = 0; i < coreRules.length; i++) {
+            coreRules[i].fn(state);
+          }
+          var outHtml = '';
+          for (var j = 0; j < tokens.length; j++) {
+            var tok = tokens[j];
+            var rule = md.renderer.rules[tok.type];
+            assert(typeof rule === 'function', 'Missing renderer rule for token type: ' + tok.type);
+            outHtml += rule(tokens, j, {}, {}, md.renderer);
+          }
+          return outHtml;
+        },
+      };
+      return md;
+    }
+
+    function applyJebbsPlugin(md) {
+      md.core.ruler.push('plantumlWorker', function (state) {
+        for (var i = 0; i < state.tokens.length; i++) {
+          var t = state.tokens[i];
+          if (t.type === 'fence' && /^(plantuml|puml|uml)\b/i.test((t.info || '').trim())) {
+            t.type = 'plantuml';
+          }
+        }
+      });
+      md.renderer.rules.plantuml = function () {
+        return '<img src="http://jebbs-remote-server/svg/123" />';
+      };
+      return md;
+    }
+
+    // 6. Cold render, in-flight deduplication, warm cache hit, custom command, and error handling
+    var pendingRenders = [];
+    var renderCalls = [];
+    var pumlVscode = createMockVscode();
+    var activated = ext.activate({ subscriptions: [] }, pumlVscode, {
+      maxCacheSize: 2,
+      renderPlantUml: function (source, command, timeoutMs, cb) {
+        renderCalls.push({ source: source, command: command, timeoutMs: timeoutMs });
+        pendingRenders.push({ source: source, command: command, cb: cb });
+      },
+    });
+    assert(typeof activated.extendMarkdownIt === 'function', 'activate() returns extendMarkdownIt');
+
+    // Load order A: jebbs loads BEFORE bmad
+    var mdAfterJebbs = createMockMd();
+    applyJebbsPlugin(mdAfterJebbs);
+    activated.extendMarkdownIt(mdAfterJebbs);
+
+    var diagramSrc = '@startuml\nA -> B\n@enduml';
+    var coldHtml1 = mdAfterJebbs.renderTokens([
+      { type: 'fence', info: 'plantuml', content: diagramSrc },
+      { type: 'fence', info: 'javascript', content: 'console.log(1);' },
+    ]);
+    assert(coldHtml1.indexOf('bmad-plantuml-loading') >= 0, 'Cold render returns loading placeholder');
+    assert(coldHtml1.indexOf('jebbs-remote-server') < 0, 'jebbs <img> overridden when bmad loads after jebbs');
+    assert(coldHtml1.indexOf('<pre><code>javascript:console.log(1);</code></pre>') >= 0, 'Non-PlantUML fence delegates to prior rule');
+    assertEq(renderCalls.length, 1, 'Cold render spawns CLI once');
+    assertEq(renderCalls[0].command, 'plantuml', 'Default command is plantuml');
+
+    // Second render while in-flight must deduplicate
+    var coldHtml2 = mdAfterJebbs.renderTokens([{ type: 'fence', info: 'puml', content: diagramSrc }]);
+    assert(coldHtml2.indexOf('bmad-plantuml-loading') >= 0, 'In-flight render returns loading placeholder');
+    assertEq(renderCalls.length, 1, 'In-flight render deduplicated per content hash');
+
+    // Flush async render callback
+    pendingRenders.shift().cb(null, rawSvg);
+    assertEq(pumlVscode._state.getRefreshCalls(), 1, 'markdown.preview.refresh triggered on completion');
+
+    // Warm render returns cached inline SVG synchronously without spawning CLI
+    var warmHtml = mdAfterJebbs.renderTokens([{ type: 'fence', info: 'uml', content: diagramSrc }]);
+    assert(warmHtml.indexOf('<svg ') >= 0, 'Warm render returns cached inline <svg>');
+    assert(warmHtml.indexOf('<a href="../../../foo.yaml"><text>Local</text></a>') >= 0, 'Cached SVG has sanitized workspace links');
+    assert(warmHtml.indexOf('target="_top" xlink:show="new"><text>External</text>') >= 0, 'Cached SVG preserves external link attributes');
+    assertEq(renderCalls.length, 1, 'Warm render does not spawn CLI again');
+
+    // Load order B: bmad loads BEFORE jebbs
+    var mdBeforeJebbs = createMockMd();
+    activated.extendMarkdownIt(mdBeforeJebbs);
+    applyJebbsPlugin(mdBeforeJebbs);
+    var beforeJebbsHtml = mdBeforeJebbs.renderTokens([{ type: 'fence', info: 'plantuml', content: diagramSrc }]);
+    assert(beforeJebbsHtml.indexOf('<svg ') >= 0, 'bmad inline SVG wins when bmad loads before jebbs');
+    assert(beforeJebbsHtml.indexOf('jebbs-remote-server') < 0, 'jebbs <img> never emitted when bmad loads before jebbs');
+
+    // Custom bmadDiag.plantumlCommand setting + empty whitespace fallback
+    pumlVscode._state.configValues['bmadDiag.plantumlCommand'] = '  /custom/bin/plantuml  ';
+    mdAfterJebbs.renderTokens([{ type: 'fence', info: 'plantuml', content: 'A -> C' }]);
+    assertEq(renderCalls.length, 2, 'Custom command triggers new render');
+    assertEq(renderCalls[1].command, '/custom/bin/plantuml', 'Configured plantumlCommand trimmed and used');
+    assert(renderCalls[1].source.indexOf('@startuml\nA -> C\n@enduml') === 0, 'Bare diagram wrapped in @startuml/@enduml');
+
+    // Error handling: non-zero exit / missing binary caches readable inline <pre>
+    pendingRenders.shift().cb(new Error('spawn /custom/bin/plantuml ENOENT'));
+    assertEq(pumlVscode._state.getRefreshCalls(), 2, 'Refresh triggered on render error');
+    var errHtml = mdAfterJebbs.renderTokens([{ type: 'fence', info: 'plantuml', content: 'A -> C' }]);
+    assert(errHtml.indexOf('<pre class="bmad-plantuml-error">') >= 0, 'Error renders inline <pre>');
+    assert(errHtml.indexOf('ENOENT') >= 0, 'Error message surfaced in inline <pre>');
+
+    // Whitespace-only setting falls back to default 'plantuml'
+    pumlVscode._state.configValues['bmadDiag.plantumlCommand'] = '   ';
+    assertEq(ext.getPlantUmlCommand(pumlVscode), 'plantuml', 'Whitespace plantumlCommand falls back to plantuml');
+
+    // LRU eviction (maxCacheSize = 2): inserting 3rd entry evicts oldest (diagramSrc)
+    mdAfterJebbs.renderTokens([{ type: 'fence', info: 'plantuml', content: 'X -> Y' }]);
+    pendingRenders.shift().cb(null, '<svg><text>XY</text></svg>');
+    assertEq(renderCalls.length, 3, 'Third distinct diagram rendered');
+    mdAfterJebbs.renderTokens([{ type: 'fence', info: 'plantuml', content: diagramSrc }]);
+    assertEq(renderCalls.length, 4, 'Evicted oldest diagram re-renders on subsequent access');
+    pendingRenders.shift().cb(null, rawSvg);
+
+    // 7. Under native Node, verify defaultRenderPlantUml handles missing binary & non-zero exit cleanly
+    if (hasNativeNode) {
+      await new Promise(function (resolve, reject) {
+        ext.defaultRenderPlantUml('@startuml\nA->B\n@enduml\n', 'bmad-nonexistent-plantuml-binary-xyz', 2000, function (err) {
+          try {
+            assert(err, 'Missing binary produces error');
+            resolve();
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+      await new Promise(function (resolve, reject) {
+        ext.defaultRenderPlantUml('@startuml\nA->B\n@enduml\n', 'false', 2000, function (err) {
+          try {
+            assert(err && /exited with code/i.test(err.message), 'Non-zero exit produces readable error');
+            resolve();
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+      var hangScript = runtimePath.resolve(WS_DIR, 'hang-plantuml.sh');
+      runtimeFs.writeFileSync(hangScript, '#!/bin/sh\nsleep 5\n', 'utf8');
+      runtimeFs.chmodSync(hangScript, 0o755);
+      try {
+        await new Promise(function (resolve, reject) {
+          ext.defaultRenderPlantUml('@startuml\nA->B\n@enduml\n', hangScript, 100, function (err) {
+            try {
+              assert(err && /timed out/i.test(err.message), 'Timeout kills child and produces timeout error');
+              resolve();
+            } catch (e) {
+              reject(e);
+            }
+          });
+        });
+      } finally {
+        try {
+          runtimeFs.unlinkSync(hangScript);
+        } catch (_) {}
+      }
+    }
+
     out('EXTENSION_TESTS_OK');
   })().catch(fail);
 })();
@@ -1091,10 +1306,10 @@ class InstallIdeExtensionTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, f"stderr: {proc.stderr}")
         payload = json.loads(proc.stdout)
         self.assertTrue(payload["ok"])
-        self.assertEqual(payload["version"], "0.1.0")
+        self.assertEqual(payload["version"], "0.2.0")
 
         self.assertFalse(stale_dir.exists(), "Old -0.0.1 folder must be removed")
-        installed_dir = ext_root / "bmad.diag-plantuml-links-0.1.0"
+        installed_dir = ext_root / "bmad.diag-plantuml-links-0.2.0"
         self.assertTrue((installed_dir / "package.json").is_file())
         self.assertTrue((installed_dir / "extension.js").is_file())
         self.assertTrue((installed_dir / "preview-svg-links.js").is_file())
@@ -1108,8 +1323,8 @@ class InstallIdeExtensionTests(unittest.TestCase):
 
         bmad_entry = entries[1]
         self.assertEqual(bmad_entry["identifier"], {"id": "bmad.diag-plantuml-links"})
-        self.assertEqual(bmad_entry["version"], "0.1.0")
-        self.assertEqual(bmad_entry["relativeLocation"], "bmad.diag-plantuml-links-0.1.0")
+        self.assertEqual(bmad_entry["version"], "0.2.0")
+        self.assertEqual(bmad_entry["relativeLocation"], "bmad.diag-plantuml-links-0.2.0")
         self.assertEqual(bmad_entry["location"]["fsPath"], os.path.abspath(installed_dir))
         self.assertEqual(bmad_entry["location"]["scheme"], "file")
         self.assertTrue(bmad_entry["location"]["external"].startswith("file://"))
@@ -1128,12 +1343,12 @@ class InstallIdeExtensionTests(unittest.TestCase):
         self.assertTrue(payload["ok"])
         self.assertEqual(len(payload["installed"]), 1)
         self.assertFalse(payload["installed"][0]["index_updated"])
-        self.assertTrue((missing_target / "bmad.diag-plantuml-links-0.1.0" / "package.json").is_file())
+        self.assertTrue((missing_target / "bmad.diag-plantuml-links-0.2.0" / "package.json").is_file())
         self.assertFalse((missing_target / "extensions.json").exists())
 
     def test_install_rejects_overlapping_source_and_target_preserving_existing(self) -> None:
         ext_root = self.tmp_path / "extensions"
-        installed_dir = ext_root / "bmad.diag-plantuml-links-0.1.0"
+        installed_dir = ext_root / "bmad.diag-plantuml-links-0.2.0"
         shutil.copytree(EXT_DIR, installed_dir)
         marker = installed_dir / "keep.txt"
         marker.write_text("preserve-me", encoding="utf-8")
@@ -1164,9 +1379,9 @@ class InstallIdeExtensionTests(unittest.TestCase):
 
         code = install_ide_extension.main(["--home", str(fake_home)])
         self.assertEqual(code, 0)
-        self.assertTrue((vscode_ext / "bmad.diag-plantuml-links-0.1.0" / "extension.js").is_file())
+        self.assertTrue((vscode_ext / "bmad.diag-plantuml-links-0.2.0" / "extension.js").is_file())
         self.assertTrue(
-            (fake_home / ".antigravity-ide" / "extensions" / "bmad.diag-plantuml-links-0.1.0" / "extension.js").is_file()
+            (fake_home / ".antigravity-ide" / "extensions" / "bmad.diag-plantuml-links-0.2.0" / "extension.js").is_file()
         )
         self.assertFalse((fake_home / ".cursor").exists())
 
@@ -1178,12 +1393,15 @@ class InstallIdeExtensionTests(unittest.TestCase):
         pkg = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
         self.assertEqual(pkg["publisher"], "bmad")
         self.assertEqual(pkg["name"], "diag-plantuml-links")
-        self.assertEqual(pkg["version"], "0.1.0")
+        self.assertEqual(pkg["version"], "0.2.0")
         self.assertNotIn("dependencies", pkg)
         self.assertNotIn("devDependencies", pkg)
         self.assertIn("onLanguage:markdown", pkg["activationEvents"])
         self.assertIn("onLanguage:plantuml", pkg["activationEvents"])
+        self.assertTrue(pkg["contributes"].get("markdown.markdownItPlugins"))
         self.assertIn("./preview-svg-links.js", pkg["contributes"]["markdown.previewScripts"])
+        cfg_props = pkg["contributes"].get("configuration", {}).get("properties", {})
+        self.assertEqual(cfg_props.get("bmadDiag.plantumlCommand", {}).get("default"), "plantuml")
         commands = {c["command"] for c in pkg["contributes"]["commands"]}
         self.assertIn("bmadDiag.openTarget", commands)
 

@@ -370,6 +370,7 @@
       }
       var proxy = doc.createElement('a');
       proxy.setAttribute('href', targetHref);
+      proxy.setAttribute('data-href', targetHref);
       proxy.setAttribute(PROXY_ATTR, 'true');
       if (proxy.style) {
         proxy.style.display = 'none';
